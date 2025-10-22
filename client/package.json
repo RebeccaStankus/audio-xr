@@ -29,6 +29,7 @@
           "vite": "^7.0.4"
      },
      "dependencies": {
-          "mongodb": "^6.19.0"
+          "mongodb": "^6.19.0",
+          "pixi.js": "^8.14.0"
      }
 }

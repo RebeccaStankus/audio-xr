@@ -1,0 +1,87 @@
+<script lang="ts">
+   import "./upload.css";
+   import UploadSongForm from "$lib/components/UploadSongForm.svelte";
+
+   let showForm = false;
+</script>
+
+<svelte:head>
+   <title>Upload - Audio-XR</title>
+</svelte:head>
+
+<div class="upload-page">
+   <section class="hero">
+      <h1>Create Your Spatial Mix</h1>
+      <p class="tagline">Transform your stems into an immersive 3D audio experience</p>
+   </section>
+
+   <section class="how-it-works">
+      <h2>How it works</h2>
+
+      <div class="steps">
+         <div class="step">
+            <div class="step-icon">📝</div>
+            <h3>1. Enter Song Info</h3>
+            <p>Start by adding your song title, artist, and basic metadata</p>
+         </div>
+
+         <div class="step">
+            <div class="step-icon">🎵</div>
+            <h3>2. Drop Your Stems</h3>
+            <p>Drag & drop individual instrument/vocal tracks onto the spatial map</p>
+         </div>
+
+         <div class="step">
+            <div class="step-icon">🎚️</div>
+            <h3>3. Position in 3D Space</h3>
+            <p>Place each stem around the listener - adjust distance and height</p>
+         </div>
+
+         <div class="step">
+            <div class="step-icon">▶️</div>
+            <h3>4. Play & Adjust</h3>
+            <p>Move stems in real-time while the song plays - hear your changes instantly!</p>
+         </div>
+      </div>
+   </section>
+
+   <section class="cta-section">
+      <button class="start-button" on:click={() => (showForm = true)}> Start New Mix </button>
+      <p class="cta-hint">Free • No login required • Save your work anytime</p>
+   </section>
+
+   <section class="features">
+      <div class="feature">
+         <h3>🎧 True 3D Audio</h3>
+         <p>Not stereo widening - actual spatial positioning with azimuth, elevation, and distance</p>
+      </div>
+
+      <div class="feature">
+         <h3>🎮 Real-Time Control</h3>
+         <p>Drag stems while audio plays and hear position changes instantly</p>
+      </div>
+
+      <div class="feature">
+         <h3>♿ Accessibility First</h3>
+         <p>Create comfortable listening experiences with adjustable intensity and positioning</p>
+      </div>
+
+      <div class="feature">
+         <h3>💾 Auto-Save</h3>
+         <p>Your spatial mixes are automatically saved - come back anytime to edit</p>
+      </div>
+   </section>
+
+   <section class="tips">
+      <h3>💡 Tips for Great Results</h3>
+      <ul>
+         <li>Use separate files for each instrument (vocals, drums, bass, guitars, etc.)</li>
+         <li>High-quality audio works best (WAV, FLAC, or 320kbps MP3)</li>
+         <li>Start with vocals front-center, then arrange instruments around</li>
+         <li>Experiment with height - overhead elements add depth and space</li>
+         <li>Try moving instruments during playback for real-time feedback</li>
+      </ul>
+   </section>
+</div>
+
+<UploadSongForm open={showForm} onClose={() => (showForm = false)} />
