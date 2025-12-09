@@ -401,7 +401,7 @@
       const cleanName = name.replace(/\.(mp3|wav|flac|ogg|m4a)$/i, "");
 
       const glow = new Graphics();
-      glow.circle(0, 0, 25 * mapScale);
+      glow.circle(0, 0, 50 * mapScale);
       glow.fill({ color: 0x8de1ec, alpha: 0 });
       stemContainer.addChild(glow);
       (stemContainer as any).glowCircle = glow;
@@ -972,8 +972,8 @@
                const normalized = average / 255;
 
                glow.clear();
-               glow.circle(0, 0, (20 + normalized * 15) * mapScale);
-               glow.fill({ color: 0x8de1ec, alpha: normalized * 0.6 });
+               glow.circle(0, 0, (20 + normalized * 30) * mapScale);
+               glow.fill({ color: 0x8de1ec, alpha: normalized * 1.0 });
             }
          });
 
