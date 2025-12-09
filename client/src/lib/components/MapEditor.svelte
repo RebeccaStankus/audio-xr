@@ -2,6 +2,7 @@
    import "./map-editor.css";
    import { onMount, onDestroy } from "svelte";
    import { Application, Graphics, Text, Container, Sprite, Texture, Assets } from "pixi.js";
+   import { API_URL } from "$lib/api";
    export let songId: string;
    export let onStemCountChange: (count: number) => void = () => {};
 
@@ -119,7 +120,7 @@
       if (!selectedStem?.stemId) return;
 
       try {
-         const res = await fetch(`http://localhost:3001/api/songs/${songId}/stems/${selectedStem.stemId}`, {
+         const res = await fetch(`${API_URL}/api/songs/${songId}/stems/${selectedStem.stemId}`, {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -142,7 +143,7 @@
       if (!confirm("Delete this stem?")) return;
 
       try {
-         const res = await fetch(`http://localhost:3001/api/songs/${songId}/stems/${stemId}`, {
+         const res = await fetch(`${API_URL}/api/songs/${songId}/stems/${stemId}`, {
             method: "DELETE",
          });
 
@@ -204,7 +205,7 @@
 
    async function loadExistingStems() {
       try {
-         const res = await fetch(`http://localhost:3001/api/songs/${songId}`);
+         const res = await fetch(`${API_URL}/api/songs/${songId}`);
          if (!res.ok) throw new Error(`Failed to load song: ${res.status}`);
 
          const song = await res.json();
@@ -357,7 +358,7 @@
       formData.append("gain", "0");
 
       try {
-         const res = await fetch(`http://localhost:3001/api/songs/${songId}/stems`, {
+         const res = await fetch(`${API_URL}/api/songs/${songId}/stems`, {
             method: "POST",
             body: formData,
          });
@@ -499,7 +500,7 @@
             // Save to server
             if (stemId) {
                try {
-                  await fetch(`http://localhost:3001/api/songs/${songId}/stems/${stemId}`, {
+                  await fetch(`${API_URL}/api/songs/${songId}/stems/${stemId}`, {
                      method: "PATCH",
                      headers: { "Content-Type": "application/json" },
                      body: JSON.stringify({
@@ -724,7 +725,7 @@
          isPlaying = true;
          isPaused = false;
 
-         const res = await fetch(`http://localhost:3001/api/songs/${songId}`);
+         const res = await fetch(`${API_URL}/api/songs/${songId}`);
          const song = await res.json();
 
          // CRITICAL FIX: Load all audio buffers in parallel FIRST
@@ -732,7 +733,7 @@
          await Promise.all(allStems.map(async (stemData) => {
             const stem = song.stems.find((s: any) => s.id === stemData.stemId);
             if (stem && !audioBuffers.has(stem.id)) {
-               const response = await fetch(`http://localhost:3001/api/stems/${stem.fileId}`);
+               const response = await fetch(`${API_URL}/api/stems/${stem.fileId}`);
                const arrayBuffer = await response.arrayBuffer();
                const audioBuffer = await audioContext!.decodeAudioData(arrayBuffer);
                audioBuffers.set(stem.id, audioBuffer);
@@ -800,7 +801,7 @@
 
       console.log("▶️ Resuming at:", pausedAtTime.toFixed(2), "s", "playbackStartTime:", playbackStartTime.toFixed(2));
 
-      const res = await fetch(`http://localhost:3001/api/songs/${songId}`);
+      const res = await fetch(`${API_URL}/api/songs/${songId}`);
       const song = await res.json();
 
       for (const stemData of allStems) {
@@ -818,7 +819,7 @@
       try {
          if (!audioBuffers.has(stem.id)) {
             isBuffering = true; // Show loading
-            const response = await fetch(`http://localhost:3001/api/stems/${stem.fileId}`);
+            const response = await fetch(`${API_URL}/api/stems/${stem.fileId}`);
             const arrayBuffer = await response.arrayBuffer();
             const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
             audioBuffers.set(stem.id, audioBuffer);
@@ -947,7 +948,7 @@
    }
 
    async function loadAndPlayStemAtTime(stemData: any, startTime: number) {
-      const res = await fetch(`http://localhost:3001/api/songs/${songId}`);
+      const res = await fetch(`${API_URL}/api/songs/${songId}`);
       const song = await res.json();
       const stem = song.stems.find((s: any) => s.id === stemData.stemId);
       if (stem) await loadAndPlayStem(stem, stemData, startTime);

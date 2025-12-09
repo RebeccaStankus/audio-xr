@@ -6,6 +6,7 @@
    import { onMount } from "svelte";
    import MapEditor from "$lib/components/MapEditor.svelte";
    import type { SongDTO } from "@audio-xr/shared";
+   import { API_URL } from "$lib/api";
 
    let song: SongDTO | null = null;
    let loading = true;
@@ -20,7 +21,7 @@
 
    onMount(async () => {
       try {
-         const res = await fetch(`http://localhost:3001/api/songs/${songId}`);
+         const res = await fetch(`${API_URL}/api/songs/${songId}`);
 
          if (!res.ok) {
             throw new Error("Failed to load song");

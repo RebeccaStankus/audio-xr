@@ -4,6 +4,7 @@
    import "./songs.css";
    import { onMount } from "svelte";
    import type { SongDTO } from "@audio-xr/shared";
+   import { API_URL } from "$lib/api";
 
    let songs: SongDTO[] = [];
    let loading = true;
@@ -11,7 +12,7 @@
 
    onMount(async () => {
       try {
-         const res = await fetch("http://localhost:3001/api/songs");
+         const res = await fetch(`${API_URL}/api/songs`);
 
          if (!res.ok) {
             throw new Error("Failed to load songs");

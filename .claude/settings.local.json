@@ -11,7 +11,16 @@
       "Bash(npm run build:*)",
       "Bash(npm run build:server:*)",
       "Bash(git config --global --add safe.directory '%(prefix)///wsl.localhost/Ubuntu/home/beintrees/dev/audio-xr')",
-      "Bash(git add:*)"
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(git push:*)",
+      "Bash(timeout 30 git push:*)",
+      "Bash(echo:*)",
+      "Bash(chmod:*)",
+      "Bash(ssh-keyscan:*)",
+      "Bash(~/.ssh/known_hosts)",
+      "Bash(git remote set-url:*)",
+      "Bash(curl:*)"
     ],
     "deny": [],
     "ask": []

@@ -1,6 +1,7 @@
 <script lang="ts">
    import "./upload-song-form.css";
    import { goto } from "$app/navigation";
+   import { API_URL } from "$lib/api";
 
    export let open = false;
    export let onClose: () => void;
@@ -35,7 +36,7 @@
       error = "";
 
       try {
-         const res = await fetch("http://localhost:3001/api/songs", {
+         const res = await fetch(`${API_URL}/api/songs`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(songData),
