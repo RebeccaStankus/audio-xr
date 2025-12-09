@@ -25,3 +25,21 @@ vite.config.ts.timestamp-*
 
 # SvelteKit
 .svelte-kit/
+
+# Backup files
+*.backup
+*.backup2
+
+# Compiled TypeScript
+*.d.ts
+*.d.ts.map
+*.js
+!*.config.js
+!vite.config.js
+
+# Python
+*.py
+__pycache__/
+
+# Claude
+.claude/
