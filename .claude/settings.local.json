@@ -1,0 +1,19 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(pkill:*)",
+      "Bash(cat:*)",
+      "Bash(find:*)",
+      "Bash(npm install)",
+      "Bash(npm ls:*)",
+      "Bash(npm install:*)",
+      "Bash(npm run build:shared:*)",
+      "Bash(npm run build:*)",
+      "Bash(npm run build:server:*)",
+      "Bash(git config --global --add safe.directory '%(prefix)///wsl.localhost/Ubuntu/home/beintrees/dev/audio-xr')",
+      "Bash(git add:*)"
+    ],
+    "deny": [],
+    "ask": []
+  }
+}

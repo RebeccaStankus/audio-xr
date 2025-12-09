@@ -1,3 +1,5 @@
+<!-- client/src/routes/songs/[id]/edit/+page.svelte -->
+
 <script lang="ts">
    import "./edit.css";
    import { page } from "$app/stores";
@@ -8,8 +10,13 @@
    let song: SongDTO | null = null;
    let loading = true;
    let error = "";
+   let stemCount = 0;
 
    const songId = $page.params.id;
+
+   function handleStemCountChange(count: number) {
+      stemCount = count;
+   }
 
    onMount(async () => {
       try {
@@ -20,6 +27,7 @@
          }
 
          song = await res.json();
+         stemCount = song.stems?.length || 0;
          loading = false;
       } catch (e: any) {
          error = e.message || "Failed to load song";
@@ -56,34 +64,14 @@
 
          <div class="song-stats">
             <div class="stat">
-               <span class="stat-value">{song.stems?.length || 0}</span>
+               <span class="stat-value">{stemCount}</span>
                <span class="stat-label">Stems</span>
             </div>
          </div>
       </header>
 
       <div class="editor-container">
-         <MapEditor songId={song._id} />
-
-         <aside class="controls-panel">
-            <h3>🎚️ Controls</h3>
-
-            <div class="help-text">
-               <p><strong>Add Stems:</strong></p>
-               <p>Drag & drop audio files onto the map</p>
-
-               <p><strong>Position:</strong></p>
-               <p>Drag stems to move them around the listener</p>
-
-               <p><strong>Height:</strong></p>
-               <p>Use sliders to adjust vertical position</p>
-            </div>
-
-            <div class="action-buttons">
-               <button class="btn btn-primary" disabled> ▶️ Play (Coming Soon) </button>
-               <button class="btn btn-secondary"> 💾 Save Mix </button>
-            </div>
-         </aside>
+         <MapEditor songId={song._id} onStemCountChange={handleStemCountChange} />
       </div>
    {/if}
 </div>

@@ -1,3 +1,5 @@
+<!-- client/src/routes/upload/+page.svelte -->
+
 <script lang="ts">
    import "./upload.css";
    import UploadSongForm from "$lib/components/UploadSongForm.svelte";

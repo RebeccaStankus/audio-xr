@@ -47,7 +47,6 @@
          }
 
          const newSong = await res.json();
-         console.log("Created song:", newSong);
 
          // Redirect to map editor
          await goto(`/songs/${newSong._id}/edit`);
@@ -67,17 +66,17 @@
          <form class="form" on:submit|preventDefault={createSong}>
             <label class="field">
                <span class="label">Song Title *</span>
-               <input class="input" bind:value={songData.title} placeholder="When You Go Quiet" required />
+               <input class="input" bind:value={songData.title} placeholder="Song Title" required />
             </label>
 
             <label class="field">
                <span class="label">Artist *</span>
-               <input class="input" bind:value={songData.artist} placeholder="Guster" required />
+               <input class="input" bind:value={songData.artist} placeholder="Artist Name" required />
             </label>
 
             <label class="field">
                <span class="label">Album</span>
-               <input class="input" bind:value={songData.album} placeholder="Look Alive" />
+               <input class="input" bind:value={songData.album} placeholder="Album Name (optional)" />
             </label>
 
             <label class="field">

@@ -3,11 +3,16 @@ import { ObjectId } from 'mongodb';
 export interface Stem {
      id: string;
      name: string;
-     fileId: ObjectId;
+     fileId: string;
      gain: number;
-     az: number;      // Azimuth: 0-360° (0=front, 90=left, 180=back, 270=right)
-     el: number;      // Elevation: -90 to 90° (0=ear level, 90=overhead, -90=below)
-     r: number;       // Radius: distance in meters
+     // Cartesian coordinates
+     mx: number;
+     my: number;
+     mz: number;
+     // Spherical coordinates
+     az: number;
+     el: number;
+     r: number;
 }
 
 export interface Song {

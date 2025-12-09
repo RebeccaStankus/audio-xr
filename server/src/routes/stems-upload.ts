@@ -10,8 +10,21 @@ const upload = multer({ storage: multer.memoryStorage() });
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017';
 const DB_NAME = 'audioxr';
 
-// POST /api/songs/:songId/stems - Upload stem and add to song
-router.post('/:songId/stems', upload.single('audio'), async (req, res) => {
+// Helper function to calculate spherical coords from Cartesian
+function cartesianToSpherical(mx: number, my: number, mz: number) {
+     const rHorizontal = Math.sqrt(mx * mx + my * my);
+     const r = Math.sqrt(mx * mx + my * my + mz * mz);
+
+     let az = (Math.atan2(mx, -my) * 180) / Math.PI;
+     if (az < 0) az += 360;
+
+     const el = (Math.atan2(mz, rHorizontal) * 180) / Math.PI;
+
+     return { az, el, r };
+}
+
+// POST /api/songs/:id/stems - Upload stem and add to song
+router.post('/:id/stems', upload.single('audio'), async (req, res) => {
      const client = new MongoClient(MONGODB_URI);
 
      try {
@@ -24,8 +37,14 @@ router.post('/:songId/stems', upload.single('audio'), async (req, res) => {
           const bucket = new GridFSBucket(db, { bucketName: 'stems' });
           const songsCollection = db.collection<Song>('songs');
 
-          const songId = new ObjectId(req.params.songId);
+          const songId = new ObjectId(req.params.id);
           const { name, mx, my, mz, gain } = req.body;
+
+          // Parse coordinates with defaults
+          const mxVal = parseFloat(mx) || 0;
+          const myVal = parseFloat(my) || 0;
+          const mzVal = parseFloat(mz) || 0;
+          const gainVal = parseFloat(gain) || 0;
 
           // Calculate hash for deduplication
           const hash = crypto.createHash('md5').update(req.file.buffer).digest('hex');
@@ -33,42 +52,50 @@ router.post('/:songId/stems', upload.single('audio'), async (req, res) => {
           // Check if this file already exists
           const existingFile = await bucket.find({ 'metadata.hash': hash }).toArray();
 
-          let fileId: ObjectId;
+          let fileId: string;
 
           if (existingFile.length > 0) {
-               // File already exists, reuse it
-               fileId = existingFile[0]._id as ObjectId;
-               console.log(`Reusing existing stem with hash ${hash}`);
+               fileId = existingFile[0]._id.toString();
           } else {
                // Upload new file to GridFS
                const uploadStream = bucket.openUploadStream(req.file.originalname, {
                     metadata: {
                          hash,
                          contentType: req.file.mimetype,
+                         size: req.file.size,
                          uploadDate: new Date()
                     }
                });
 
                await new Promise<void>((resolve, reject) => {
-                    uploadStream.end(req.file!.buffer, (error) => {
-                         if (error) reject(error);
-                         else resolve();
+                    uploadStream.on('finish', () => {
+                         resolve();
                     });
+                    uploadStream.on('error', reject);
+                    uploadStream.end(req.file!.buffer);
                });
 
-               fileId = uploadStream.id;
-               console.log(`Uploaded new stem with hash ${hash}, fileId ${fileId}`);
+
+               fileId = uploadStream.id.toString();
           }
 
-          // Create stem object
+          // Calculate spherical coordinates
+          const { az, el, r } = cartesianToSpherical(mxVal, myVal, mzVal);
+
+          // Create stem object with ALL required coordinates
           const newStem: Stem = {
                id: crypto.randomBytes(8).toString('hex'),
                name: name || req.file.originalname.replace(/\.(mp3|wav|flac|ogg|m4a)$/i, ''),
                fileId,
-               gain: parseFloat(gain) || 0,
-               az: 0,  // Will be calculated from x,y,z
-               el: 0,
-               r: 0,
+               gain: gainVal,
+               // Cartesian (meters from center)
+               mx: mxVal,
+               my: myVal,
+               mz: mzVal,
+               // Spherical (calculated from Cartesian)
+               az: Math.round(az * 100) / 100,
+               el: Math.round(el * 100) / 100,
+               r: Math.round(r * 100) / 100,
           };
 
           // Add stem to song
@@ -86,9 +113,12 @@ router.post('/:songId/stems', upload.single('audio'), async (req, res) => {
 
           res.status(201).json(newStem);
 
-     } catch (error) {
+     } catch (error: any) {
           console.error('Error uploading stem:', error);
-          res.status(500).json({ error: 'Internal server error' });
+          res.status(500).json({
+               error: 'Internal server error',
+               message: error.message
+          });
      } finally {
           await client.close();
      }
@@ -107,6 +137,12 @@ router.patch('/:songId/stems/:stemId', async (req, res) => {
           const { stemId } = req.params;
           const { mx, my, mz, az, el, r, gain } = req.body;
 
+          console.log('📝 PATCH request received:', {
+               songId: songId.toString(),
+               stemId,
+               position: { mx, my, mz }
+          });
+
           // Build update object
           const updateFields: any = {};
           if (mx !== undefined) updateFields['stems.$.mx'] = parseFloat(mx);
@@ -116,22 +152,123 @@ router.patch('/:songId/stems/:stemId', async (req, res) => {
           if (el !== undefined) updateFields['stems.$.el'] = parseFloat(el);
           if (r !== undefined) updateFields['stems.$.r'] = parseFloat(r);
           if (gain !== undefined) updateFields['stems.$.gain'] = parseFloat(gain);
+          updateFields['updatedAt'] = new Date();
 
-          updateFields.updatedAt = new Date();
+          console.log('📝 Update fields:', updateFields);
 
+          // CRITICAL: Use 'stems.id' not 'stems._id'
           const result = await songsCollection.updateOne(
-               { _id: songId, 'stems.id': stemId },
+               {
+                    _id: songId,
+                    'stems.id': stemId  // Match by string ID, not ObjectId
+               },
                { $set: updateFields }
           );
 
+          console.log('📝 Update result:', {
+               matched: result.matchedCount,
+               modified: result.modifiedCount
+          });
+
           if (result.matchedCount === 0) {
-               return res.status(404).json({ error: 'Song or stem not found' });
+               console.error('❌ Song or stem not found');
+               return res.status(404).json({
+                    error: 'Song or stem not found',
+                    songId: songId.toString(),
+                    stemId
+               });
           }
+
+          if (result.modifiedCount === 0) {
+               console.warn('⚠️ No changes made (values same as before)');
+          }
+
+          res.json({
+               success: true,
+               modified: result.modifiedCount > 0
+          });
+
+     } catch (error) {
+          console.error('❌ Error updating stem position:', error);
+          res.status(500).json({ error: 'Internal server error' });
+     } finally {
+          await client.close();
+     }
+});
+
+// DELETE /api/songs/:id/stems/:stemId - Delete a stem
+router.delete('/:id/stems/:stemId', async (req, res) => {
+     const client = new MongoClient(MONGODB_URI);
+
+     try {
+          await client.connect();
+          const db = client.db(DB_NAME);
+          const songsCollection = db.collection<Song>('songs');
+
+          const songId = new ObjectId(req.params.id);
+          const { stemId } = req.params;
+
+          const result = await songsCollection.updateOne(
+               { _id: songId },
+               {
+                    $pull: { stems: { id: stemId } } as any,
+                    $set: { updatedAt: new Date() }
+               }
+          );
+
+          if (result.matchedCount === 0) {
+               return res.status(404).json({ error: 'Song not found' });
+          }
+
+          if (result.modifiedCount === 0) {
+               return res.status(404).json({ error: 'Stem not found' });
+          }
+
+          res.json({ success: true, message: 'Stem deleted' });
+
+     } catch (error: any) {
+          console.error('Error deleting stem:', error);
+          res.status(500).json({
+               error: 'Internal server error',
+               message: error.message
+          });
+     } finally {
+          await client.close();
+     }
+});
+
+// DELETE /api/songs/:songId/stems/:stemId - Delete stem from song
+router.delete('/:songId/stems/:stemId', async (req, res) => {
+     const client = new MongoClient(MONGODB_URI);
+
+     try {
+          await client.connect();
+          const db = client.db(DB_NAME);
+          const songsCollection = db.collection<Song>('songs');
+
+          const songId = new ObjectId(req.params.songId);
+          const { stemId } = req.params;
+
+          // Remove stem from song
+          const result = await songsCollection.updateOne(
+               { _id: songId },
+               {
+                    $pull: { stems: { id: stemId } } as any,
+                    $set: { updatedAt: new Date() }
+               }
+          );
+
+          if (result.matchedCount === 0) {
+               return res.status(404).json({ error: 'Song not found' });
+          }
+
+          // Note: We don't delete the GridFS file as it might be used by other stems
+          // (deduplication). Could add reference counting later if needed.
 
           res.json({ success: true });
 
      } catch (error) {
-          console.error('Error updating stem position:', error);
+          console.error('Error deleting stem:', error);
           res.status(500).json({ error: 'Internal server error' });
      } finally {
           await client.close();

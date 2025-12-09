@@ -1,3 +1,5 @@
+<!-- client/src/routes/songs/+page.svelte -->
+
 <script lang="ts">
    import "./songs.css";
    import { onMount } from "svelte";
@@ -23,9 +25,7 @@
       }
    });
 
-   // Separate featured demos from regular songs
    $: featuredSongs = songs.filter((s) => s.stems && s.stems.length > 0);
-   $: regularSongs = songs.filter((s) => !s.stems || s.stems.length === 0);
 </script>
 
 <svelte:head>
@@ -49,13 +49,12 @@
          <a href="/" class="btn">← Back to Home</a>
       </div>
    {:else}
-      <!-- Featured Demos Section -->
       {#if featuredSongs.length > 0}
          <section class="featured-section">
             <h2>🌟 Featured Experiences</h2>
             <div class="featured-grid">
                {#each featuredSongs as song}
-                  <a href="/songs/{song._id}" class="featured-card">
+                  <a href="/songs/{song._id}/edit" class="featured-card">
                      <div class="card-content">
                         <h3>{song.title}</h3>
                         <p class="artist">{song.artist}</p>
@@ -66,8 +65,8 @@
                            🎵 {song.stems?.length || 0} stems
                         </div>
                      </div>
-                     <div class="play-overlay">
-                        <div class="play-button">▶️</div>
+                     <div class="edit-overlay">
+                        <div class="edit-button">✏️ Edit</div>
                      </div>
                   </a>
                {/each}
@@ -75,7 +74,6 @@
          </section>
       {/if}
 
-      <!-- All Songs Section -->
       <section class="all-songs-section">
          <div class="section-header">
             <h2>All Spatial Mixes</h2>
@@ -110,7 +108,6 @@
                         </span>
 
                         <div class="card-actions">
-                           <a href="/songs/{song._id}" class="btn-icon" title="Play"> ▶️ </a>
                            <a href="/songs/{song._id}/edit" class="btn-icon" title="Edit"> ✏️ </a>
                         </div>
                      </div>

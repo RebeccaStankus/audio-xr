@@ -1,3 +1,5 @@
+<!-- client/src/routes/+page.svelte -->
+
 <script lang="ts">
    import "./home.css";
 </script>
