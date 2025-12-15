@@ -37,8 +37,9 @@ app.use(cors({
           // Assert that origin is a string
           const originStr = origin!;
 
-          // Allow all vercel.app subdomains
+          // Allow all vercel.app and audioxr.dev subdomains
           if (originStr.includes('.vercel.app') ||
+              originStr.includes('audioxr.dev') ||
               allowedOrigins.some(allowed => originStr.startsWith(allowed))) {
                callback(null, true);
           } else {
