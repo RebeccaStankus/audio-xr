@@ -37,7 +37,9 @@ app.use(cors({
           // Assert that origin is a string
           const originStr = origin!;
 
-          if (allowedOrigins.some(allowed => originStr.startsWith(allowed))) {
+          // Allow all vercel.app subdomains
+          if (originStr.includes('.vercel.app') ||
+              allowedOrigins.some(allowed => originStr.startsWith(allowed))) {
                callback(null, true);
           } else {
                callback(new Error('Not allowed by CORS'));
