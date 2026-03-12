@@ -29,7 +29,11 @@
           "vite": "^7.0.4"
      },
      "dependencies": {
+          "@auth/core": "^0.37.4",
+          "@auth/sveltekit": "^1.7.4",
+          "bcryptjs": "^2.4.3",
           "mongodb": "^6.19.0",
-          "pixi.js": "^8.14.0"
+          "pixi.js": "^8.14.0",
+          "resonance-audio": "^1.0.0"
      }
 }

@@ -3,12 +3,20 @@ import { MongoClient, GridFSBucket, ObjectId } from 'mongodb';
 import multer from 'multer';
 import crypto from 'crypto';
 import type { Song, Stem } from '@audio-xr/shared';
+import { requireAuth } from '../middleware/auth';
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage() });
 
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017';
 const DB_NAME = 'audioxr';
+
+// Helper function to check if user owns the song
+async function checkSongOwnership(db: any, songId: ObjectId, userId: string): Promise<boolean> {
+     const song = await db.collection<Song>('songs').findOne({ _id: songId });
+     if (!song) return false;
+     return song.userId === userId;
+}
 
 // Helper function to calculate spherical coords from Cartesian
 function cartesianToSpherical(mx: number, my: number, mz: number) {
@@ -23,8 +31,8 @@ function cartesianToSpherical(mx: number, my: number, mz: number) {
      return { az, el, r };
 }
 
-// POST /api/songs/:id/stems - Upload stem and add to song
-router.post('/:id/stems', upload.single('audio'), async (req, res) => {
+// POST /api/songs/:id/stems - Upload stem and add to song (requires ownership)
+router.post('/:id/stems', requireAuth, upload.single('audio'), async (req, res) => {
      const client = new MongoClient(MONGODB_URI);
 
      try {
@@ -38,6 +46,13 @@ router.post('/:id/stems', upload.single('audio'), async (req, res) => {
           const songsCollection = db.collection<Song>('songs');
 
           const songId = new ObjectId(req.params.id);
+
+          // Check ownership
+          const hasOwnership = await checkSongOwnership(db, songId, req.userId!);
+          if (!hasOwnership) {
+               return res.status(403).json({ error: 'You do not have permission to edit this song' });
+          }
+
           const { name, mx, my, mz, gain } = req.body;
 
           // Parse coordinates with defaults
@@ -124,8 +139,8 @@ router.post('/:id/stems', upload.single('audio'), async (req, res) => {
      }
 });
 
-// PATCH /api/songs/:songId/stems/:stemId - Update stem position
-router.patch('/:songId/stems/:stemId', async (req, res) => {
+// PATCH /api/songs/:songId/stems/:stemId - Update stem position (requires ownership)
+router.patch('/:songId/stems/:stemId', requireAuth, async (req, res) => {
      const client = new MongoClient(MONGODB_URI);
 
      try {
@@ -134,6 +149,13 @@ router.patch('/:songId/stems/:stemId', async (req, res) => {
           const songsCollection = db.collection<Song>('songs');
 
           const songId = new ObjectId(req.params.songId);
+
+          // Check ownership
+          const hasOwnership = await checkSongOwnership(db, songId, req.userId!);
+          if (!hasOwnership) {
+               return res.status(403).json({ error: 'You do not have permission to edit this song' });
+          }
+
           const { stemId } = req.params;
           const { mx, my, mz, az, el, r, gain } = req.body;
 
@@ -196,8 +218,8 @@ router.patch('/:songId/stems/:stemId', async (req, res) => {
      }
 });
 
-// DELETE /api/songs/:id/stems/:stemId - Delete a stem
-router.delete('/:id/stems/:stemId', async (req, res) => {
+// DELETE /api/songs/:id/stems/:stemId - Delete a stem (requires ownership)
+router.delete('/:id/stems/:stemId', requireAuth, async (req, res) => {
      const client = new MongoClient(MONGODB_URI);
 
      try {
@@ -206,6 +228,13 @@ router.delete('/:id/stems/:stemId', async (req, res) => {
           const songsCollection = db.collection<Song>('songs');
 
           const songId = new ObjectId(req.params.id);
+
+          // Check ownership
+          const hasOwnership = await checkSongOwnership(db, songId, req.userId!);
+          if (!hasOwnership) {
+               return res.status(403).json({ error: 'You do not have permission to edit this song' });
+          }
+
           const { stemId } = req.params;
 
           const result = await songsCollection.updateOne(
@@ -232,44 +261,6 @@ router.delete('/:id/stems/:stemId', async (req, res) => {
                error: 'Internal server error',
                message: error.message
           });
-     } finally {
-          await client.close();
-     }
-});
-
-// DELETE /api/songs/:songId/stems/:stemId - Delete stem from song
-router.delete('/:songId/stems/:stemId', async (req, res) => {
-     const client = new MongoClient(MONGODB_URI);
-
-     try {
-          await client.connect();
-          const db = client.db(DB_NAME);
-          const songsCollection = db.collection<Song>('songs');
-
-          const songId = new ObjectId(req.params.songId);
-          const { stemId } = req.params;
-
-          // Remove stem from song
-          const result = await songsCollection.updateOne(
-               { _id: songId },
-               {
-                    $pull: { stems: { id: stemId } } as any,
-                    $set: { updatedAt: new Date() }
-               }
-          );
-
-          if (result.matchedCount === 0) {
-               return res.status(404).json({ error: 'Song not found' });
-          }
-
-          // Note: We don't delete the GridFS file as it might be used by other stems
-          // (deduplication). Could add reference counting later if needed.
-
-          res.json({ success: true });
-
-     } catch (error) {
-          console.error('Error deleting stem:', error);
-          res.status(500).json({ error: 'Internal server error' });
      } finally {
           await client.close();
      }

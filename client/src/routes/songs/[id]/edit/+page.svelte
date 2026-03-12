@@ -6,7 +6,12 @@
    import { onMount } from "svelte";
    import MapEditor from "$lib/components/MapEditor.svelte";
    import type { SongDTO } from "@audio-xr/shared";
+   import type { PageData } from './$types';
    import { API_URL } from "$lib/api";
+
+   export let data: PageData;
+
+   $: session = data.session;
 
    let song: SongDTO | null = null;
    let loading = true;
@@ -54,6 +59,12 @@
          <a href="/upload" class="btn">← Back to Upload</a>
       </div>
    {:else if song}
+      {#if !session}
+         <div style="background: #667eea; color: white; padding: 0.5rem; text-align: center; font-size: 0.9rem;">
+            <a href="/auth/signin" style="color: white; text-decoration: underline;">Sign in</a> to create your own mixes
+         </div>
+      {/if}
+
       <header class="song-header">
          <div class="song-info">
             <h1>{song.title}</h1>
@@ -68,11 +79,22 @@
                <span class="stat-value">{stemCount}</span>
                <span class="stat-label">Stems</span>
             </div>
+            {#if !session || (session && song.userId && session.user?.id !== song.userId)}
+               <div style="background: rgba(26, 26, 26, 0.6); border: 1px solid #333; border-radius: 8px; padding: 1rem 1.5rem; max-width: 240px;">
+                  <p style="color: #aaa; font-size: 0.85rem; line-height: 1.5; margin: 0;">
+                     {#if !session}
+                        Sign in to save your changes.
+                     {:else}
+                        You may edit another artist's work but changes will not be saved.
+                     {/if}
+                  </p>
+               </div>
+            {/if}
          </div>
       </header>
 
       <div class="editor-container">
-         <MapEditor songId={song._id} onStemCountChange={handleStemCountChange} />
+         <MapEditor songId={song._id} onStemCountChange={handleStemCountChange} session={session} isOwner={session?.user?.id === song.userId} />
       </div>
    {/if}
 </div>

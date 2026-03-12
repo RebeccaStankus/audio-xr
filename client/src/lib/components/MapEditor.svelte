@@ -3,8 +3,22 @@
    import { onMount, onDestroy } from "svelte";
    import { Application, Graphics, Text, Container, Sprite, Texture, Assets } from "pixi.js";
    import { API_URL } from "$lib/api";
+   import * as ResonanceAudioModule from "resonance-audio";
+   import type { Session } from "@auth/core/types";
    export let songId: string;
    export let onStemCountChange: (count: number) => void = () => {};
+   export let session: Session | null = null;
+   export let isOwner: boolean = false;
+
+   // Helper to build authenticated headers
+   function buildHeaders(additionalHeaders: Record<string, string> = {}): Record<string, string> {
+      const headers: Record<string, string> = { ...additionalHeaders };
+      if (session?.user) {
+         headers["X-User-Id"] = session.user.id || '';
+         headers["X-User-Email"] = session.user.email || '';
+      }
+      return headers;
+   }
 
    // Ensure only one PixiJS app exists
    let pixiAppInstance: Application | null = null;
@@ -20,6 +34,64 @@
    let allStems: Array<any> = [];
    let clickedOnStem = false;
 
+   // Listener position and orientation
+   let listenerX = 0; // meters
+   let listenerY = 0; // meters
+   let listenerZ = 0; // meters
+   let listenerRotation = 0; // degrees (azimuth)
+   let listenerElevation = 0; // degrees
+   const MOVE_SPEED = 0.1; // meters per frame
+   const ROTATE_SPEED = 2; // degrees per frame
+   let keysPressed = new Set<string>();
+   let listenerGraphic: Container | null = null;
+   let movementUpdateInterval: number | null = null;
+
+   // Joystick drag state
+   let joystickX = 20;
+   let joystickY = 400;
+   let isDraggingJoystick = false;
+   let joystickDragOffsetX = 0;
+   let joystickDragOffsetY = 0;
+   let joystickMinimized = false;
+
+   // Multiplayer WebSocket (for signaling only)
+   let ws: WebSocket | null = null;
+   let myUserId: string | null = null;
+   let roomId: string;
+
+   // Get room ID from URL or generate a new one
+   if (typeof window !== 'undefined') {
+      const urlParams = new URLSearchParams(window.location.search);
+      const roomParam = urlParams.get('room');
+      roomId = roomParam || crypto.randomUUID();
+   } else {
+      roomId = crypto.randomUUID();
+   }
+
+   // WebRTC peer connections
+   let peerConnections = new Map<string, RTCPeerConnection>();
+   let dataChannels = new Map<string, RTCDataChannel>();
+
+   let otherUsers = new Map<string, {
+      id: string;
+      name: string;
+      x: number;
+      y: number;
+      z: number;
+      rotation: number;
+      graphic: Container | null;
+   }>();
+   let lastPositionUpdate = 0;
+   const POSITION_UPDATE_INTERVAL = 50; // ms, send position max 20 times/second
+
+   // STUN servers for NAT traversal
+   const ICE_SERVERS = {
+      iceServers: [
+         { urls: 'stun:stun.l.google.com:19302' },
+         { urls: 'stun:stun1.l.google.com:19302' }
+      ]
+   };
+
    // Audio playback
    let isPlaying = false;
    let isPaused = false;
@@ -27,13 +99,13 @@
    let isBuffering = false;
    let isLooping = false;
    let audioContext: AudioContext | null = null;
+   let resonanceAudioScene: any = null; // ResonanceAudio scene
    let audioSources: Map<string, AudioBufferSourceNode> = new Map();
-   let audioPanners: Map<string, PannerNode> = new Map();
+   let resonanceSources: Map<string, any> = new Map(); // Resonance audio sources
    let audioGains: Map<string, GainNode> = new Map();
    let audioBaseGains: Map<string, number> = new Map(); // Store original gain values
    let audioBuffers: Map<string, AudioBuffer> = new Map();
    let audioAnalysers: Map<string, AnalyserNode> = new Map();
-   let audioFilters: Map<string, { highpass: BiquadFilterNode; lowpass: BiquadFilterNode; presence: BiquadFilterNode }> = new Map();
    let playbackStartTime = 0;
    let pausedAtTime = 0;
    let currentTime = 0;
@@ -43,6 +115,20 @@
    const BASE_MAP_SIZE = 1000;
    $: MAP_SIZE = Math.round(BASE_MAP_SIZE * mapScale);
    $: CENTER = MAP_SIZE / 2;
+
+   // Update hover ring visibility when hoveredStem changes
+   $: {
+      allStems.forEach((stem) => {
+         const hoverRing = (stem.container as any)?.hoverRing;
+         if (hoverRing) {
+            if (hoveredStem?.stemId === stem.stemId) {
+               hoverRing.stroke({ width: 3, color: 0xffd700, alpha: 1 });
+            } else {
+               hoverRing.stroke({ width: 3, color: 0xffd700, alpha: 0 });
+            }
+         }
+      });
+   }
 
    function pixelsToMeters(x: number, y: number) {
       const dx = (x - CENTER) / (100 * mapScale);
@@ -117,12 +203,12 @@
    }
 
    async function saveStemPosition() {
-      if (!selectedStem?.stemId) return;
+      if (!selectedStem?.stemId || !isOwner) return;
 
       try {
          const res = await fetch(`${API_URL}/api/songs/${songId}/stems/${selectedStem.stemId}`, {
             method: "PATCH",
-            headers: { "Content-Type": "application/json" },
+            headers: buildHeaders({ "Content-Type": "application/json" }),
             body: JSON.stringify({
                mx: selectedStem.mx,
                my: selectedStem.my,
@@ -145,6 +231,7 @@
       try {
          const res = await fetch(`${API_URL}/api/songs/${songId}/stems/${stemId}`, {
             method: "DELETE",
+            headers: buildHeaders(),
          });
 
          if (!res.ok) throw new Error("Delete failed");
@@ -169,7 +256,7 @@
             const source = audioSources.get(stemId);
             if (source) source.stop();
             audioSources.delete(stemId);
-            audioPanners.delete(stemId);
+            resonanceSources.delete(stemId);
             audioGains.delete(stemId);
             audioAnalysers.delete(stemId);
          }
@@ -283,13 +370,31 @@
       setupDragAndDrop();
       await loadExistingStems();
 
+      // Add keyboard listeners for movement
+      window.addEventListener("keydown", handleKeyDown);
+      window.addEventListener("keyup", handleKeyUp);
+      startMovementLoop();
+
+      // Connect to multiplayer WebSocket
+      connectWebSocket();
+
       document.addEventListener("pointermove", handleResize);
       document.addEventListener("pointerup", () => (isResizing = false));
    });
 
    onDestroy(() => {
       stopPlayback();
+      stopMovementLoop();
       if (animationFrameId) cancelAnimationFrame(animationFrameId);
+
+      // Disconnect WebSocket
+      if (ws) {
+         ws.send(JSON.stringify({ type: 'leave' }));
+         ws.close();
+      }
+
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keyup", handleKeyUp);
       document.removeEventListener("pointermove", handleResize);
 
       if (app) {
@@ -358,8 +463,16 @@
       formData.append("gain", "0");
 
       try {
+         // Build auth headers without Content-Type (FormData sets it automatically with boundary)
+         const headers: Record<string, string> = {};
+         if (session?.user) {
+            headers["X-User-Id"] = session.user.id || '';
+            headers["X-User-Email"] = session.user.email || '';
+         }
+
          const res = await fetch(`${API_URL}/api/songs/${songId}/stems`, {
             method: "POST",
+            headers,
             body: formData,
          });
 
@@ -405,6 +518,13 @@
       glow.fill({ color: 0x8de1ec, alpha: 0 });
       stemContainer.addChild(glow);
       (stemContainer as any).glowCircle = glow;
+
+      // Hover highlight ring
+      const hoverRing = new Graphics();
+      hoverRing.circle(0, 0, 25 * mapScale);
+      hoverRing.stroke({ width: 3, color: 0xffd700, alpha: 0 }); // Gold ring, initially invisible
+      stemContainer.addChild(hoverRing);
+      (stemContainer as any).hoverRing = hoverRing;
 
       const circle = new Graphics();
       circle.circle(0, 0, 20 * mapScale);
@@ -502,7 +622,7 @@
                try {
                   await fetch(`${API_URL}/api/songs/${songId}/stems/${stemId}`, {
                      method: "PATCH",
-                     headers: { "Content-Type": "application/json" },
+                     headers: buildHeaders({ "Content-Type": "application/json" }),
                      body: JSON.stringify({
                         mx: meters.x,
                         my: meters.y,
@@ -603,12 +723,455 @@
       rightEar.fill({ color: 0x8de1ec });
       listenerGroup.addChild(rightEar);
 
-      // Position at center
-      listenerGroup.x = CENTER;
-      listenerGroup.y = CENTER;
-      listenerGroup.scale.set(mapScale);
+      // Store reference for updates
+      listenerGraphic = listenerGroup;
+      updateListenerPosition();
 
       app.stage.addChildAt(listenerGroup, 1);
+   }
+
+   function updateListenerPosition() {
+      if (!listenerGraphic) return;
+
+      const { x, y } = metersToPixels(listenerX, listenerY);
+      listenerGraphic.x = x;
+      listenerGraphic.y = y;
+      listenerGraphic.rotation = (listenerRotation * Math.PI) / 180;
+      listenerGraphic.scale.set(mapScale);
+
+      // Update ResonanceAudio listener
+      if (resonanceAudioScene) {
+         resonanceAudioScene.setListenerPosition(listenerX, listenerZ, -listenerY);
+
+         // Update listener orientation
+         const rotRad = (listenerRotation * Math.PI) / 180;
+         const elRad = (listenerElevation * Math.PI) / 180;
+         const forward = {
+            x: Math.sin(rotRad) * Math.cos(elRad),
+            y: Math.sin(elRad),
+            z: -Math.cos(rotRad) * Math.cos(elRad)
+         };
+         const up = { x: 0, y: 1, z: 0 };
+         resonanceAudioScene.setListenerOrientation(
+            forward.x, forward.y, forward.z,
+            up.x, up.y, up.z
+         );
+      }
+
+      // Send position to other users
+      sendPositionUpdate();
+   }
+
+   function handleKeyDown(e: KeyboardEvent) {
+      keysPressed.add(e.key.toLowerCase());
+   }
+
+   function handleKeyUp(e: KeyboardEvent) {
+      keysPressed.delete(e.key.toLowerCase());
+   }
+
+   function updateMovement() {
+      if (keysPressed.size === 0) return;
+
+      let moveX = 0;
+      let moveY = 0;
+      let moved = false;
+
+      // Calculate movement direction (support both WASD and arrow keys)
+      if (keysPressed.has('w') || keysPressed.has('arrowup')) {
+         moveY -= MOVE_SPEED; // Forward
+         moved = true;
+      }
+      if (keysPressed.has('s') || keysPressed.has('arrowdown')) {
+         moveY += MOVE_SPEED; // Backward
+         moved = true;
+      }
+      if (keysPressed.has('a') || keysPressed.has('arrowleft')) {
+         moveX -= MOVE_SPEED; // Left
+         moved = true;
+      }
+      if (keysPressed.has('d') || keysPressed.has('arrowright')) {
+         moveX += MOVE_SPEED; // Right
+         moved = true;
+      }
+
+      // Vertical movement
+      if (keysPressed.has(' ')) {
+         listenerZ += MOVE_SPEED;
+         moved = true;
+      }
+      if (keysPressed.has('control')) {
+         listenerZ -= MOVE_SPEED;
+         moved = true;
+      }
+
+      if (moved && (moveX !== 0 || moveY !== 0)) {
+         // Update position
+         listenerX += moveX;
+         listenerY += moveY;
+
+         // Update rotation to face movement direction
+         listenerRotation = (Math.atan2(moveX, -moveY) * 180) / Math.PI;
+         if (listenerRotation < 0) listenerRotation += 360;
+
+         updateListenerPosition();
+      } else if (moved) {
+         // Just vertical movement, no rotation change
+         updateListenerPosition();
+      }
+   }
+
+   function startMovementLoop() {
+      if (movementUpdateInterval) return;
+      movementUpdateInterval = window.setInterval(updateMovement, 16); // ~60fps
+   }
+
+   function stopMovementLoop() {
+      if (movementUpdateInterval) {
+         clearInterval(movementUpdateInterval);
+         movementUpdateInterval = null;
+      }
+   }
+
+   function startJoystickDrag(e: PointerEvent) {
+      isDraggingJoystick = true;
+      joystickDragOffsetX = e.clientX - joystickX;
+      joystickDragOffsetY = e.clientY - joystickY;
+      (e.target as HTMLElement).setPointerCapture(e.pointerId);
+   }
+
+   function handleJoystickDrag(e: PointerEvent) {
+      if (!isDraggingJoystick) return;
+      joystickX = e.clientX - joystickDragOffsetX;
+      joystickY = e.clientY - joystickDragOffsetY;
+   }
+
+   function stopJoystickDrag(e: PointerEvent) {
+      isDraggingJoystick = false;
+      (e.target as HTMLElement).releasePointerCapture(e.pointerId);
+   }
+
+   // WebSocket / WebRTC Multiplayer Functions
+   function connectWebSocket() {
+      const wsUrl = API_URL.replace('http', 'ws') + '/ws';
+      ws = new WebSocket(wsUrl);
+
+      ws.onopen = () => {
+         console.log('WebSocket signaling connected');
+         myUserId = session?.user?.id || 'guest-' + Math.random().toString(36).substr(2, 9);
+
+         // Join the private room
+         ws?.send(JSON.stringify({
+            type: 'join',
+            roomId,
+            songId,
+            userId: myUserId,
+            userName: session?.user?.name || session?.user?.email || 'Guest'
+         }));
+         console.log(`Joined private room: ${roomId}`);
+      };
+
+      ws.onmessage = (event) => {
+         try {
+            const message = JSON.parse(event.data);
+            handleSignalingMessage(message);
+         } catch (error) {
+            console.error('WebSocket message error:', error);
+         }
+      };
+
+      ws.onclose = () => {
+         console.log('WebSocket disconnected');
+         // Close all peer connections
+         peerConnections.forEach((pc) => pc.close());
+         peerConnections.clear();
+         dataChannels.clear();
+
+         // Try to reconnect after 3 seconds
+         setTimeout(() => {
+            if (ws?.readyState === WebSocket.CLOSED) {
+               connectWebSocket();
+            }
+         }, 3000);
+      };
+
+      ws.onerror = (error) => {
+         console.error('WebSocket error:', error);
+      };
+   }
+
+   async function handleSignalingMessage(message: any) {
+      switch (message.type) {
+         case 'users':
+            // Initial list of existing users - create peer connections to each
+            for (const user of message.users) {
+               await createPeerConnection(user.id, user.name, true); // We initiate
+            }
+            break;
+
+         case 'user-joined':
+            // New user joined - they will send us an offer, we just track them
+            console.log(`User ${message.userName} (${message.userId}) joined`);
+            otherUsers.set(message.userId, {
+               id: message.userId,
+               name: message.userName,
+               x: 0,
+               y: 0,
+               z: 0,
+               rotation: 0,
+               graphic: null
+            });
+            drawOtherUser(message.userId);
+            break;
+
+         case 'user-left':
+            removeOtherUser(message.userId);
+            // Close peer connection
+            const pc = peerConnections.get(message.userId);
+            if (pc) {
+               pc.close();
+               peerConnections.delete(message.userId);
+               dataChannels.delete(message.userId);
+            }
+            break;
+
+         case 'offer':
+            await handleOffer(message.fromUserId, message.offer);
+            break;
+
+         case 'answer':
+            await handleAnswer(message.fromUserId, message.answer);
+            break;
+
+         case 'ice-candidate':
+            await handleIceCandidate(message.fromUserId, message.candidate);
+            break;
+      }
+   }
+
+   async function createPeerConnection(userId: string, userName: string, initiator: boolean) {
+      if (peerConnections.has(userId)) return;
+
+      console.log(`Creating peer connection to ${userName} (${userId}), initiator: ${initiator}`);
+
+      const pc = new RTCPeerConnection(ICE_SERVERS);
+      peerConnections.set(userId, pc);
+
+      // Add user to tracking
+      if (!otherUsers.has(userId)) {
+         otherUsers.set(userId, {
+            id: userId,
+            name: userName,
+            x: 0,
+            y: 0,
+            z: 0,
+            rotation: 0,
+            graphic: null
+         });
+         drawOtherUser(userId);
+      }
+
+      // Handle ICE candidates
+      pc.onicecandidate = (event) => {
+         if (event.candidate && ws?.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({
+               type: 'ice-candidate',
+               targetUserId: userId,
+               candidate: event.candidate
+            }));
+         }
+      };
+
+      // Handle connection state changes
+      pc.onconnectionstatechange = () => {
+         console.log(`Peer connection to ${userId} state: ${pc.connectionState}`);
+         if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+            // Try to reconnect or clean up
+            setTimeout(() => {
+               if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+                  peerConnections.delete(userId);
+                  dataChannels.delete(userId);
+               }
+            }, 3000);
+         }
+      };
+
+      if (initiator) {
+         // Create data channel
+         const dataChannel = pc.createDataChannel('position');
+         setupDataChannel(dataChannel, userId);
+         dataChannels.set(userId, dataChannel);
+
+         // Create and send offer
+         const offer = await pc.createOffer();
+         await pc.setLocalDescription(offer);
+
+         ws?.send(JSON.stringify({
+            type: 'offer',
+            targetUserId: userId,
+            offer: offer
+         }));
+      } else {
+         // Wait for data channel from remote peer
+         pc.ondatachannel = (event) => {
+            const dataChannel = event.channel;
+            setupDataChannel(dataChannel, userId);
+            dataChannels.set(userId, dataChannel);
+         };
+      }
+   }
+
+   function setupDataChannel(dataChannel: RTCDataChannel, userId: string) {
+      dataChannel.onopen = () => {
+         console.log(`Data channel to ${userId} opened`);
+      };
+
+      dataChannel.onclose = () => {
+         console.log(`Data channel to ${userId} closed`);
+      };
+
+      dataChannel.onmessage = (event) => {
+         try {
+            const data = JSON.parse(event.data);
+            if (data.type === 'position') {
+               updateOtherUser(userId, data.x, data.y, data.z, data.rotation);
+            }
+         } catch (error) {
+            console.error('Data channel message error:', error);
+         }
+      };
+   }
+
+   async function handleOffer(fromUserId: string, offer: RTCSessionDescriptionInit) {
+      let pc = peerConnections.get(fromUserId);
+
+      if (!pc) {
+         // Create peer connection for this user (we're not the initiator)
+         await createPeerConnection(fromUserId, fromUserId, false);
+         pc = peerConnections.get(fromUserId);
+      }
+
+      if (!pc) return;
+
+      await pc.setRemoteDescription(new RTCSessionDescription(offer));
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+
+      ws?.send(JSON.stringify({
+         type: 'answer',
+         targetUserId: fromUserId,
+         answer: answer
+      }));
+   }
+
+   async function handleAnswer(fromUserId: string, answer: RTCSessionDescriptionInit) {
+      const pc = peerConnections.get(fromUserId);
+      if (!pc) return;
+
+      await pc.setRemoteDescription(new RTCSessionDescription(answer));
+   }
+
+   async function handleIceCandidate(fromUserId: string, candidate: RTCIceCandidateInit) {
+      const pc = peerConnections.get(fromUserId);
+      if (!pc) return;
+
+      await pc.addIceCandidate(new RTCIceCandidate(candidate));
+   }
+
+
+   function removeOtherUser(userId: string) {
+      const user = otherUsers.get(userId);
+      if (user && user.graphic) {
+         app.stage.removeChild(user.graphic);
+      }
+      otherUsers.delete(userId);
+      console.log(`User ${userId} left`);
+   }
+
+   async function shareRoom() {
+      const roomUrl = `${window.location.origin}${window.location.pathname}?room=${roomId}`;
+      try {
+         await navigator.clipboard.writeText(roomUrl);
+         alert('Room link copied! Share this with others to listen together.');
+      } catch (err) {
+         console.error('Failed to copy room link:', err);
+         prompt('Copy this link to share your room:', roomUrl);
+      }
+   }
+
+   function updateOtherUser(userId: string, x: number, y: number, z: number, rotation: number) {
+      const user = otherUsers.get(userId);
+      if (!user) return;
+
+      user.x = x;
+      user.y = y;
+      user.z = z;
+      user.rotation = rotation;
+
+      if (user.graphic) {
+         const { x: px, y: py } = metersToPixels(x, y);
+         user.graphic.x = px;
+         user.graphic.y = py;
+         user.graphic.rotation = (rotation * Math.PI) / 180;
+      }
+   }
+
+   function drawOtherUser(userId: string) {
+      const user = otherUsers.get(userId);
+      if (!user || !app) return;
+
+      const userGroup = new Container();
+      const { x, y } = metersToPixels(user.x, user.y);
+      userGroup.x = x;
+      userGroup.y = y;
+      userGroup.rotation = (user.rotation * Math.PI) / 180;
+      userGroup.scale.set(mapScale);
+
+      // Forward direction arrow (green)
+      const arrow = new Graphics();
+      arrow.moveTo(0, -30);
+      arrow.lineTo(-5, -20);
+      arrow.lineTo(0, -35);
+      arrow.lineTo(5, -20);
+      arrow.lineTo(0, -30);
+      arrow.fill({ color: 0x00ff00 });
+      arrow.moveTo(0, -30);
+      arrow.lineTo(0, -20);
+      arrow.stroke({ width: 3, color: 0x00ff00 });
+      userGroup.addChild(arrow);
+
+      // Head (green circle)
+      const head = new Graphics();
+      head.circle(0, 0, 20);
+      head.fill(0x00ff00); // Green for other users
+      head.stroke({ width: 2, color: 0x00dd00 });
+      userGroup.addChild(head);
+
+      user.graphic = userGroup;
+      // Add at index 0 so it's behind the main listener
+      app.stage.addChildAt(userGroup, 0);
+   }
+
+   function sendPositionUpdate() {
+      const now = Date.now();
+      if (now - lastPositionUpdate < POSITION_UPDATE_INTERVAL) return;
+
+      // Send position to all connected peers via data channels
+      const positionData = JSON.stringify({
+         type: 'position',
+         x: listenerX,
+         y: listenerY,
+         z: listenerZ,
+         rotation: listenerRotation
+      });
+
+      dataChannels.forEach((channel, userId) => {
+         if (channel.readyState === 'open') {
+            channel.send(positionData);
+         }
+      });
+
+      lastPositionUpdate = now;
    }
 
    function drawGrid() {
@@ -632,57 +1195,6 @@
          label.x = CENTER + px + 5 * mapScale;
          label.y = CENTER - 15 * mapScale;
          app.stage.addChild(label);
-      });
-   }
-
-   function applyPsychoacousticFilters(
-      stemId: string,
-      mx: number,
-      my: number,
-      mz: number,
-      highpassFilter: BiquadFilterNode,
-      lowpassFilter: BiquadFilterNode,
-      presenceFilter: BiquadFilterNode,
-      gainNode: GainNode
-   ) {
-      // Calculate distance from listener
-      const distance = Math.sqrt(mx * mx + my * my + mz * mz);
-      const audioZ = -my; // In audio coords, +Z is front, -Z is back
-
-      // Front/Back psychoacoustic cues:
-      // Front (negative Z in audio): Brighter, more presence, slightly louder
-      // Back (positive Z in audio): Duller, less highs, quieter
-
-      // Normalize Z to -1 (front) to +1 (back)
-      const normalizedZ = Math.max(-1, Math.min(1, audioZ / 5));
-
-      // Lowpass frequency: Lower for back, higher for front
-      // Back = 6000Hz, Center = 12000Hz, Front = 20000Hz (no cut)
-      lowpassFilter.frequency.value = 6000 + (1 - normalizedZ) * 7000;
-
-      // Presence boost: More for front, less for back
-      // Front = +3dB presence boost, Back = -3dB presence cut
-      presenceFilter.gain.value = -normalizedZ * 3;
-
-      // Elevation psychoacoustic cues:
-      // Overhead (positive Y): Boost presence frequencies
-      // Below (negative Y): Cut mids slightly
-      const elevationBoost = Math.max(-2, Math.min(2, mz / 2)); // mz is elevation
-      presenceFilter.gain.value += elevationBoost;
-
-      // Distance-based gain adjustment (more aggressive than HRTF alone)
-      // Close sounds are louder, far sounds are quieter
-      const distanceGain = Math.max(0.3, Math.min(1.5, 2 / (distance + 1)));
-      const baseGain = gainNode.gain.value;
-      gainNode.gain.value = baseGain * distanceGain;
-
-      console.log(`🎨 Psychoacoustic filters for stem ${stemId}:`, {
-         position: { mx, my, mz, audioZ },
-         normalizedZ,
-         lowpass: lowpassFilter.frequency.value.toFixed(0) + "Hz",
-         presence: presenceFilter.gain.value.toFixed(1) + "dB",
-         distance,
-         distanceGain: distanceGain.toFixed(2),
       });
    }
 
@@ -712,9 +1224,14 @@
             await audioContext.resume();
          }
 
-         console.log(`🔊 AudioContext created:`, {
+         // Initialize Resonance Audio Scene
+         resonanceAudioScene = new (ResonanceAudioModule as any).ResonanceAudio(audioContext);
+         resonanceAudioScene.output.connect(audioContext.destination);
+
+         console.log(`🔊 AudioContext created with Resonance Audio:`, {
             sampleRate: audioContext.sampleRate,
             state: audioContext.state,
+            resonanceAudio: 'initialized',
             destination: {
                maxChannelCount: audioContext.destination.maxChannelCount,
                channelCount: audioContext.destination.channelCount,
@@ -747,13 +1264,11 @@
          // Set playback start time AFTER all buffers are loaded
          playbackStartTime = audioContext.currentTime;
 
-         // Schedule all stems to start at exactly the same time (50ms from now)
-         const syncStartTime = audioContext.currentTime + 0.05;
-         console.log(`🎬 Starting all ${allStems.length} stems at t=${syncStartTime.toFixed(3)}s`);
+         console.log(`🎬 Starting all ${allStems.length} stems synchronized`);
 
          for (const stemData of allStems) {
             const stem = song.stems.find((s: any) => s.id === stemData.stemId);
-            if (stem) await loadAndPlayStem(stem, stemData, 0, syncStartTime);
+            if (stem) await loadAndPlayStem(stem, stemData, 0);
          }
 
          startVisualization();
@@ -814,16 +1329,16 @@
    }
 
    async function loadAndPlayStem(stem: any, stemData: any, startOffset: number = 0) {
-      if (!audioContext) return;
+      if (!audioContext || !resonanceAudioScene) return;
 
       try {
          if (!audioBuffers.has(stem.id)) {
-            isBuffering = true; // Show loading
+            isBuffering = true;
             const response = await fetch(`${API_URL}/api/stems/${stem.fileId}`);
             const arrayBuffer = await response.arrayBuffer();
             const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
             audioBuffers.set(stem.id, audioBuffer);
-            isBuffering = false; // Hide loading
+            isBuffering = false;
 
             if (duration === 0 || audioBuffer.duration > duration) {
                duration = audioBuffer.duration;
@@ -832,109 +1347,44 @@
 
          const audioBuffer = audioBuffers.get(stem.id)!;
          const source = audioContext.createBufferSource();
-         const panner = audioContext.createPanner();
          const gainNode = audioContext.createGain();
          const analyser = audioContext.createAnalyser();
 
          analyser.fftSize = 256;
 
-         console.log(`🎵 Audio buffer info:`, {
+         console.log(`🎵 Audio buffer info (Resonance Audio):`, {
             name: stem.name,
             channels: audioBuffer.numberOfChannels,
             sampleRate: audioBuffer.sampleRate,
             duration: audioBuffer.duration,
          });
 
-         // Downmix stereo to mono for proper spatial audio
-         const merger = audioContext.createChannelMerger(1);
-         const splitter = audioContext.createChannelSplitter(audioBuffer.numberOfChannels);
+         // Create Resonance Audio source (handles HRTF spatialisation)
+         const resonanceSource = resonanceAudioScene.createSource();
 
-         panner.panningModel = "HRTF";
-         panner.distanceModel = "inverse";
-         panner.refDistance = 1;
-         panner.maxDistance = 10000;
-         panner.rolloffFactor = 0.5;
-         panner.coneInnerAngle = 360;
-         panner.coneOuterAngle = 360;
-         panner.coneOuterGain = 0;
+         // Set position in Resonance Audio (uses same coordinate system)
+         resonanceSource.setPosition(stemData.mx, stemData.mz, -stemData.my);
 
-         panner.positionX.value = stemData.mx;
-         panner.positionY.value = stemData.mz;
-         panner.positionZ.value = -stemData.my;
-
-         console.log(`🎵 Stem "${stem.name}" positioned at:`, {
+         console.log(`🎵 Stem "${stem.name}" positioned with Resonance Audio:`, {
             cartesian: { mx: stemData.mx, my: stemData.my, mz: stemData.mz },
-            audioPosition: { X: panner.positionX.value, Y: panner.positionY.value, Z: panner.positionZ.value },
-            panningModel: panner.panningModel,
-            distanceModel: panner.distanceModel,
+            resonancePosition: { x: stemData.mx, y: stemData.mz, z: -stemData.my },
          });
-
-         // Use ORIGINAL orientation (face -Z)
-         if (audioContext.listener.positionX) {
-            audioContext.listener.positionX.value = 0;
-            audioContext.listener.positionY.value = 0;
-            audioContext.listener.positionZ.value = 0;
-            audioContext.listener.forwardX.value = 0;
-            audioContext.listener.forwardY.value = 0;
-            audioContext.listener.forwardZ.value = -1; // Face -Z (original)
-            audioContext.listener.upX.value = 0;
-            audioContext.listener.upY.value = 1;
-            audioContext.listener.upZ.value = 0;
-
-            console.log(`🎧 Listener configured:`, {
-               position: { X: 0, Y: 0, Z: 0 },
-               forward: { X: 0, Y: 0, Z: -1 },
-               up: { X: 0, Y: 1, Z: 0 },
-            });
-         } else {
-            audioContext.listener.setPosition(0, 0, 0);
-            audioContext.listener.setOrientation(0, 0, -1, 0, 1, 0);
-            console.log(`🎧 Listener configured (legacy API)`);
-         }
 
          gainNode.gain.value = Math.pow(10, (stem.gain || 0) / 20);
 
          source.buffer = audioBuffer;
 
-         // Create psychoacoustic filters for enhanced front/back/elevation perception
-         const highpassFilter = audioContext.createBiquadFilter();
-         highpassFilter.type = "highpass";
-         highpassFilter.frequency.value = 200;
+         // Connect: source → analyser → gain → resonance source (spatial) → scene output → destination
+         source.connect(analyser);
+         analyser.connect(gainNode);
+         gainNode.connect(resonanceSource.input);
 
-         const lowpassFilter = audioContext.createBiquadFilter();
-         lowpassFilter.type = "lowpass";
-         lowpassFilter.frequency.value = 20000;
-
-         const presenceFilter = audioContext.createBiquadFilter();
-         presenceFilter.type = "peaking";
-         presenceFilter.frequency.value = 3000;
-         presenceFilter.Q.value = 1;
-         presenceFilter.gain.value = 0;
-
-         // Apply initial psychoacoustic filtering based on position
-         applyPsychoacousticFilters(stem.id, stemData.mx, stemData.my, stemData.mz, highpassFilter, lowpassFilter, presenceFilter, gainNode);
-
-         // Connect: source → splitter → merger (mono) → analyser → panner → filters → gain → destination
-         source.connect(splitter);
-         // Connect both stereo channels to the mono merger (averages them)
-         for (let i = 0; i < audioBuffer.numberOfChannels; i++) {
-            splitter.connect(merger, i, 0);
-         }
-         merger.connect(analyser);
-         analyser.connect(panner);
-         panner.connect(highpassFilter);
-         highpassFilter.connect(lowpassFilter);
-         lowpassFilter.connect(presenceFilter);
-         presenceFilter.connect(gainNode);
-         gainNode.connect(audioContext.destination);
-
-         console.log(`✅ Audio graph: source → splitter → merger (mono) → analyser → panner → filters → gain → destination`);
+         console.log(`✅ Audio graph: source → analyser → gain → Resonance Audio source → output`);
 
          audioSources.set(stem.id, source);
-         audioPanners.set(stem.id, panner);
+         resonanceSources.set(stem.id, resonanceSource);
          audioGains.set(stem.id, gainNode);
          audioAnalysers.set(stem.id, analyser);
-         audioFilters.set(stem.id, { highpass: highpassFilter, lowpass: lowpassFilter, presence: presenceFilter });
 
          source.start(0, startOffset);
 
@@ -984,22 +1434,15 @@
    }
 
    function updateAudioPosition(stemId: string, mx: number, my: number, mz: number) {
-      const panner = audioPanners.get(stemId);
-      if (panner) {
-         panner.positionX.value = mx;
-         panner.positionY.value = mz;
-         panner.positionZ.value = -my;
-         console.log(`🔄 Updated audio position for stem ${stemId}:`, {
+      const resonanceSource = resonanceSources.get(stemId);
+      if (resonanceSource) {
+         resonanceSource.setPosition(mx, mz, -my);
+         console.log(`🔄 Updated Resonance Audio position for stem ${stemId}:`, {
             cartesian: { mx, my, mz },
-            audioPosition: { X: panner.positionX.value, Y: panner.positionY.value, Z: panner.positionZ.value },
+            resonancePosition: { x: mx, y: mz, z: -my },
          });
-      }
-
-      // Update psychoacoustic filters based on new position
-      const filters = audioFilters.get(stemId);
-      const gainNode = audioGains.get(stemId);
-      if (filters && gainNode) {
-         applyPsychoacousticFilters(stemId, mx, my, mz, filters.highpass, filters.lowpass, filters.presence, gainNode);
+      } else {
+         console.warn(`⚠️ No Resonance source found for stem ${stemId}. Available sources:`, Array.from(resonanceSources.keys()));
       }
    }
 
@@ -1010,7 +1453,7 @@
          } catch {}
       });
       audioSources.clear();
-      audioPanners.clear();
+      resonanceSources.clear();
       audioGains.clear();
       audioAnalysers.clear();
 
@@ -1019,6 +1462,7 @@
          audioContext = null;
       }
 
+      resonanceAudioScene = null;
       isPlaying = false;
       isPaused = false;
 
@@ -1128,6 +1572,69 @@
             <div bind:this={canvasContainer}></div>
             <div class="resize-handle" on:pointerdown|stopPropagation={() => (isResizing = true)}>⇲</div>
 
+            <!-- Visual Joystick -->
+            <div
+               class="joystick-container {joystickMinimized ? 'minimized' : ''}"
+               style="left: {joystickX}px; top: {joystickY}px;"
+               on:pointermove={handleJoystickDrag}
+            >
+               <div
+                  class="joystick-header"
+                  on:pointerdown={startJoystickDrag}
+                  on:pointerup={stopJoystickDrag}
+               >
+                  <span class="joystick-title">🎮 Move</span>
+                  <button
+                     class="joystick-minimize-btn"
+                     on:click|stopPropagation={() => joystickMinimized = !joystickMinimized}
+                     title={joystickMinimized ? "Expand" : "Minimize"}
+                  >
+                     {joystickMinimized ? '▢' : '−'}
+                  </button>
+               </div>
+               {#if !joystickMinimized}
+                  <div class="joystick-base">
+                     <button
+                        class="joystick-btn joystick-up"
+                        on:pointerdown|stopPropagation={() => keysPressed.add('w')}
+                        on:pointerup={() => keysPressed.delete('w')}
+                        on:pointerleave={() => keysPressed.delete('w')}
+                        title="Move Forward (W/↑)"
+                     >
+                        ▲
+                     </button>
+                     <button
+                        class="joystick-btn joystick-left"
+                        on:pointerdown|stopPropagation={() => keysPressed.add('a')}
+                        on:pointerup={() => keysPressed.delete('a')}
+                        on:pointerleave={() => keysPressed.delete('a')}
+                        title="Move Left (A/←)"
+                     >
+                        ◀
+                     </button>
+                     <div class="joystick-center"></div>
+                     <button
+                        class="joystick-btn joystick-right"
+                        on:pointerdown|stopPropagation={() => keysPressed.add('d')}
+                        on:pointerup={() => keysPressed.delete('d')}
+                        on:pointerleave={() => keysPressed.delete('d')}
+                        title="Move Right (D/→)"
+                     >
+                        ▶
+                     </button>
+                     <button
+                        class="joystick-btn joystick-down"
+                        on:pointerdown|stopPropagation={() => keysPressed.add('s')}
+                        on:pointerup={() => keysPressed.delete('s')}
+                        on:pointerleave={() => keysPressed.delete('s')}
+                        title="Move Backward (S/↓)"
+                     >
+                        ▼
+                     </button>
+                  </div>
+               {/if}
+            </div>
+
             {#if isBuffering}
                <div class="loading-overlay">
                   <div class="spinner"></div>
@@ -1137,23 +1644,57 @@
          </div>
       </div>
 
-      <div class="stems-list">
-         <h3>Stems ({allStems.length})</h3>
-         {#if allStems.length === 0}
-            <p class="empty-text">Drag audio files onto the map to add stems</p>
-         {:else}
-            {#each allStems as stem}
-               <div
-                  class="stem-item {selectedStem?.stemId === stem.stemId ? 'selected' : ''}"
-                  on:click={() => {
-                     const spher = cartesianToSpherical(stem.mx, stem.my, stem.mz);
-                     selectStem(stem.name, stem.container, 0, 0, stem.stemId, stem.mx, stem.my, stem.mz, spher.az, spher.el, spher.r);
-                  }}
-               >
-                  <span class="stem-name">{stem.name}</span>
+      <div class="sidebar">
+         <div class="stems-list">
+            <h3>Stems ({allStems.length})</h3>
+            {#if allStems.length === 0}
+               <p class="empty-text">Drag audio files onto the map to add stems</p>
+            {:else}
+               {#each allStems as stem}
+                  <div
+                     class="stem-item {selectedStem?.stemId === stem.stemId ? 'selected' : ''} {hoveredStem?.stemId === stem.stemId ? 'hovered' : ''}"
+                     on:click={() => {
+                        const spher = cartesianToSpherical(stem.mx, stem.my, stem.mz);
+                        selectStem(stem.name, stem.container, 0, 0, stem.stemId, stem.mx, stem.my, stem.mz, spher.az, spher.el, spher.r);
+                     }}
+                     on:mouseenter={() => {
+                        const spher = cartesianToSpherical(stem.mx, stem.my, stem.mz);
+                        hoveredStem = {
+                           name: stem.name,
+                           stemId: stem.stemId,
+                           x: stem.x,
+                           y: stem.y,
+                           mx: stem.mx,
+                           my: stem.my,
+                           az: spher.az,
+                           r: spher.r,
+                        };
+                     }}
+                     on:mouseleave={() => {
+                        hoveredStem = null;
+                     }}
+                  >
+                     <span class="stem-name">{stem.name}</span>
+                  </div>
+               {/each}
+            {/if}
+         </div>
+
+         <div class="movement-controls">
+            <h3>Listener Position</h3>
+            <div class="position-display">
+               <small>X: {listenerX.toFixed(1)}m  Y: {listenerY.toFixed(1)}m  Z: {listenerZ.toFixed(1)}m</small>
+               <small>Heading: {listenerRotation.toFixed(0)}°</small>
+            </div>
+            {#if otherUsers.size > 0}
+               <div class="users-online">
+                  <small>👥 {otherUsers.size + 1} listening together</small>
                </div>
-            {/each}
-         {/if}
+            {/if}
+            <button class="share-room-btn" on:click={shareRoom}>
+               🔗 Share Room
+            </button>
+         </div>
       </div>
    </div>
 
@@ -1168,11 +1709,16 @@
    {/if}
 
    {#if selectedStem}
-      <div class="floating-panel">
-         <div class="panel-header">
-            <strong>{selectedStem.name}</strong>
-            <button class="close-btn" on:click={() => (selectedStem = null)}>×</button>
-         </div>
+      <!-- svelte-ignore a11y-click-events-have-key-events -->
+      <!-- svelte-ignore a11y-no-static-element-interactions -->
+      <div class="panel-backdrop" on:click={() => (selectedStem = null)}>
+         <!-- svelte-ignore a11y-click-events-have-key-events -->
+         <!-- svelte-ignore a11y-no-static-element-interactions -->
+         <div class="floating-panel" on:click|stopPropagation>
+            <div class="panel-header">
+               <strong>{selectedStem.name}</strong>
+               <button class="close-btn" on:click={() => (selectedStem = null)}>×</button>
+            </div>
 
          <div class="coordinate-toggle">
             <button class="toggle-btn {coordinateMode === 'cartesian' ? 'active' : ''}" on:click={() => (coordinateMode = "cartesian")}> XYZ </button>
@@ -1218,6 +1764,7 @@
          {/if}
 
          <button class="delete-stem-btn" on:click={() => selectedStem && deleteStem(selectedStem.stemId)}>🗑️</button>
+         </div>
       </div>
    {/if}
 </div>

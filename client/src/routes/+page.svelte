@@ -5,7 +5,7 @@
 </script>
 
 <svelte:head>
-   <title>What is Audio XR? - Spatial Audio Explained</title>
+   <title>Audio XR</title>
 </svelte:head>
 
 <div class="home-page">

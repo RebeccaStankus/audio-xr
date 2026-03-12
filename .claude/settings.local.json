@@ -20,7 +20,10 @@
       "Bash(ssh-keyscan:*)",
       "Bash(~/.ssh/known_hosts)",
       "Bash(git remote set-url:*)",
-      "Bash(curl:*)"
+      "Bash(curl:*)",
+      "Bash(mongod:*)",
+      "Bash(npm run dev:*)",
+      "Bash(xargs ls -la)"
     ],
     "deny": [],
     "ask": []

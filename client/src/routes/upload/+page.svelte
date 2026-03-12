@@ -3,8 +3,21 @@
 <script lang="ts">
    import "./upload.css";
    import UploadSongForm from "$lib/components/UploadSongForm.svelte";
+   import type { PageData } from './$types';
+
+   export let data: PageData;
+
+   $: session = data.session;
 
    let showForm = false;
+
+   function handleStartClick() {
+      if (session) {
+         showForm = true;
+      } else {
+         window.location.href = '/auth/signin?callbackUrl=/upload';
+      }
+   }
 </script>
 
 <svelte:head>
@@ -48,8 +61,10 @@
    </section>
 
    <section class="cta-section">
-      <button class="start-button" on:click={() => (showForm = true)}> Start New Mix </button>
-      <p class="cta-hint">Free • No login required • Save your work anytime</p>
+      <button class="start-button" on:click={handleStartClick}>
+         {session ? 'Start New Mix' : 'Sign in to Upload'}
+      </button>
+      <p class="cta-hint">Free • {session ? 'Auto-saved to your account' : 'Sign in to create • Auto-saved to your account'}</p>
    </section>
 
    <section class="features">
@@ -86,4 +101,4 @@
    </section>
 </div>
 
-<UploadSongForm open={showForm} onClose={() => (showForm = false)} />
+<UploadSongForm open={showForm} onClose={() => (showForm = false)} session={session} />

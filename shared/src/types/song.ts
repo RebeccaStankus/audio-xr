@@ -22,6 +22,9 @@ export interface Song {
      album?: string;
      year?: number;
      stems: Stem[];
+     userId?: string;         // ID of the user who created this song
+     createdBy?: string;      // Name/email of creator (for display)
+     isPublic?: boolean;      // Whether non-owners can view/listen
      createdAt: Date;
      updatedAt: Date;
 }
@@ -44,6 +47,9 @@ export interface SongDTO {
      album?: string;
      year?: number;
      stems: StemDTO[];
+     userId?: string;
+     createdBy?: string;
+     isPublic?: boolean;
      createdAt: string;  // Serialized Date
      updatedAt: string;
 }

@@ -5,10 +5,15 @@
    import { onMount } from "svelte";
    import type { SongDTO } from "@audio-xr/shared";
    import { API_URL } from "$lib/api";
+   import type { PageData } from './$types';
+
+   export let data: PageData;
 
    let songs: SongDTO[] = [];
    let loading = true;
    let error = "";
+
+   $: session = data.session;
 
    onMount(async () => {
       try {
@@ -66,9 +71,6 @@
                            🎵 {song.stems?.length || 0} stems
                         </div>
                      </div>
-                     <div class="edit-overlay">
-                        <div class="edit-button">✏️ Edit</div>
-                     </div>
                   </a>
                {/each}
             </div>
@@ -78,7 +80,11 @@
       <section class="all-songs-section">
          <div class="section-header">
             <h2>All Spatial Mixes</h2>
-            <a href="/upload" class="btn btn-create">+ Create New</a>
+            {#if session}
+               <a href="/upload" class="btn btn-create">+ Create New</a>
+            {:else}
+               <a href="/auth/signin" class="btn btn-create">Sign In to Create</a>
+            {/if}
          </div>
 
          {#if songs.length === 0}
@@ -91,7 +97,7 @@
          {:else}
             <div class="songs-grid">
                {#each songs as song}
-                  <div class="song-card">
+                  <a href="/songs/{song._id}/edit" class="song-card">
                      <div class="card-header">
                         <h3>{song.title}</h3>
                         <p class="artist">{song.artist}</p>
@@ -107,12 +113,8 @@
                         <span class="stem-badge">
                            {song.stems?.length || 0} stems
                         </span>
-
-                        <div class="card-actions">
-                           <a href="/songs/{song._id}/edit" class="btn-icon" title="Edit"> ✏️ </a>
-                        </div>
                      </div>
-                  </div>
+                  </a>
                {/each}
             </div>
          {/if}

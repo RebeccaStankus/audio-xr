@@ -2,9 +2,11 @@
    import "./upload-song-form.css";
    import { goto } from "$app/navigation";
    import { API_URL } from "$lib/api";
+   import type { Session } from "@auth/core/types";
 
    export let open = false;
    export let onClose: () => void;
+   export let session: Session | null = null;
 
    let saving = false;
    let error = "";
@@ -36,9 +38,19 @@
       error = "";
 
       try {
+         // Build headers with user info if authenticated
+         const headers: Record<string, string> = {
+            "Content-Type": "application/json"
+         };
+
+         if (session?.user) {
+            headers["X-User-Id"] = session.user.id || '';
+            headers["X-User-Email"] = session.user.email || '';
+         }
+
          const res = await fetch(`${API_URL}/api/songs`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers,
             body: JSON.stringify(songData),
          });
 
