@@ -1,5 +1,5 @@
 import express from 'express';
-import { MongoClient, GridFSBucket, ObjectId } from 'mongodb';
+import { MongoClient, GridFSBucket, ObjectId, Db } from 'mongodb';
 import multer from 'multer';
 import crypto from 'crypto';
 import type { Song, Stem } from '@audio-xr/shared';
@@ -12,7 +12,7 @@ const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017';
 const DB_NAME = 'audioxr';
 
 // Helper function to check if user owns the song
-async function checkSongOwnership(db: any, songId: ObjectId, userId: string): Promise<boolean> {
+async function checkSongOwnership(db: Db, songId: ObjectId, userId: string): Promise<boolean> {
      const song = await db.collection<Song>('songs').findOne({ _id: songId });
      if (!song) return false;
      return song.userId === userId;
