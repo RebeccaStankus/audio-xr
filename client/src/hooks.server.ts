@@ -1,13 +1,11 @@
 import { SvelteKitAuth } from "@auth/sveltekit"
 import Google from "@auth/core/providers/google"
-import Credentials from "@auth/core/providers/credentials"
 import {
   GOOGLE_CLIENT_ID,
   GOOGLE_CLIENT_SECRET,
   AUTH_SECRET,
   MONGODB_URI
 } from "$env/static/private"
-import bcrypt from "bcryptjs"
 import { MongoClient } from "mongodb"
 
 const client = new MongoClient(MONGODB_URI);
@@ -23,43 +21,6 @@ export const { handle } = SvelteKitAuth({
       clientId: GOOGLE_CLIENT_ID,
       clientSecret: GOOGLE_CLIENT_SECRET,
     }),
-    Credentials({
-      name: 'Email and Password',
-      credentials: {
-        email: { label: "Email", type: "email" },
-        password: { label: "Password", type: "password" }
-      },
-      async authorize(credentials) {
-        if (!credentials?.email || !credentials?.password) {
-          return null;
-        }
-
-        const db = await getDb();
-        const user = await db.collection('users').findOne({
-          email: credentials.email
-        });
-
-        if (!user) {
-          return null;
-        }
-
-        const isValid = await bcrypt.compare(
-          credentials.password as string,
-          user.password
-        );
-
-        if (!isValid) {
-          return null;
-        }
-
-        return {
-          id: user._id.toString(),
-          email: user.email,
-          name: user.name,
-          phoneNumber: user.phoneNumber
-        };
-      }
-    })
   ],
   secret: AUTH_SECRET,
   trustHost: true,

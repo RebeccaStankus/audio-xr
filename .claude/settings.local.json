@@ -23,7 +23,12 @@
       "Bash(curl:*)",
       "Bash(mongod:*)",
       "Bash(npm run dev:*)",
-      "Bash(xargs ls -la)"
+      "Bash(xargs ls -la)",
+      "Bash(git -C /home/beintrees/dev/audio-xr remote -v)",
+      "Bash(git -C /home/beintrees/dev/audio-xr remote set-url origin git@github.com:RebeccaStankus/audio-xr.git)",
+      "Bash(git -C /home/beintrees/dev/audio-xr push origin main)",
+      "Bash(git -C /home/beintrees/dev/audio-xr status)",
+      "Bash(grep -r \"AUTH_SECRET\\\\|GOOGLE_CLIENT\\\\|audioxr\\\\|vercel\" /home/beintrees/dev/audio-xr --include=*.md --include=*.json --include=*.js --include=*.ts)"
     ],
     "deny": [],
     "ask": []
