@@ -99,6 +99,7 @@
    let isBuffering = false;
    let isLooping = false;
    let mutedStems = new Set<string>();
+   let soloedStemId: string | null = null;
    let audioContext: AudioContext | null = null;
    let resonanceAudioScene: any = null; // ResonanceAudio scene
    let audioSources: Map<string, AudioBufferSourceNode> = new Map();
@@ -242,6 +243,50 @@
       mutedStems = mutedStems; // trigger reactivity
    }
 
+   async function soloStem(stemId: string) {
+      if (soloedStemId === stemId) {
+         // Unsolo — restore each stem based on mute state
+         soloedStemId = null;
+         allStems.forEach((s) => {
+            const gainNode = audioGains.get(s.stemId);
+            if (gainNode) {
+               const baseGain = audioBaseGains.get(s.stemId) ?? 1;
+               gainNode.gain.value = mutedStems.has(s.stemId) ? 0 : baseGain;
+            }
+         });
+      } else {
+         soloedStemId = stemId;
+         if (!isPlaying) await startPlayback();
+         // Apply solo gains
+         allStems.forEach((s) => {
+            const gainNode = audioGains.get(s.stemId);
+            if (gainNode) {
+               const baseGain = audioBaseGains.get(s.stemId) ?? 1;
+               gainNode.gain.value = s.stemId === stemId ? baseGain : 0;
+            }
+         });
+      }
+   }
+
+   async function saveLoop(stemId: string, loop: boolean) {
+      const stemInArray = allStems.find((s) => s.stemId === stemId);
+      if (stemInArray) stemInArray.loop = loop;
+      allStems = allStems;
+
+      const source = audioSources.get(stemId);
+      if (source) source.loop = loop;
+
+      try {
+         await fetch(`${API_URL}/api/songs/${songId}/stems/${stemId}`, {
+            method: "PATCH",
+            headers: buildHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify({ loop }),
+         });
+      } catch (error) {
+         console.error("Error saving loop:", error);
+      }
+   }
+
    async function deleteStem(stemId: string) {
       if (!confirm("Delete this stem?")) return;
 
@@ -253,15 +298,14 @@
 
          if (!res.ok) throw new Error("Delete failed");
 
-         // Remove from allStems
-         allStems = allStems.filter((s) => s.stemId !== stemId);
-         onStemCountChange(allStems.length);
-
-         // Remove from stage
+         // Remove from stage before filtering
          const stem = allStems.find((s) => s.stemId === stemId);
          if (stem?.container) {
             app.stage.removeChild(stem.container);
          }
+
+         allStems = allStems.filter((s) => s.stemId !== stemId);
+         onStemCountChange(allStems.length);
 
          // Close panel if this stem was selected
          if (selectedStem?.stemId === stemId) {
@@ -1390,7 +1434,8 @@
          });
 
          const baseGain = Math.pow(10, (stem.gain || 0) / 20);
-         gainNode.gain.value = mutedStems.has(stem.id) ? 0 : baseGain;
+         const isSilenced = mutedStems.has(stem.id) || (soloedStemId !== null && soloedStemId !== stem.id);
+         gainNode.gain.value = isSilenced ? 0 : baseGain;
          audioBaseGains.set(stem.id, baseGain);
 
          source.buffer = audioBuffer;
@@ -1487,7 +1532,7 @@
       resonanceAudioScene = null;
       isPlaying = false;
       isPaused = false;
-      mutedStems = new Set();
+      soloedStemId = null;
 
       if (animationFrameId) {
          cancelAnimationFrame(animationFrameId);
@@ -1700,10 +1745,24 @@
                      <span class="stem-name">{stem.name}</span>
                   <!-- svelte-ignore a11y-click-events-have-key-events -->
                   <button
+                     class="solo-btn {soloedStemId === stem.stemId ? 'active' : ''}"
+                     title="{soloedStemId === stem.stemId ? 'Stop solo' : 'Solo'}"
+                     on:click|stopPropagation={() => soloStem(stem.stemId)}
+                  >▶</button>
+                  <!-- svelte-ignore a11y-click-events-have-key-events -->
+                  <button
                      class="mute-btn {mutedStems.has(stem.stemId) ? 'muted' : ''}"
                      title="{mutedStems.has(stem.stemId) ? 'Unmute' : 'Mute'}"
                      on:click|stopPropagation={() => toggleMute(stem.stemId)}
                   >{mutedStems.has(stem.stemId) ? '🔇' : '🔊'}</button>
+                  {#if isOwner}
+                     <!-- svelte-ignore a11y-click-events-have-key-events -->
+                     <button
+                        class="loop-btn {stem.loop ? 'active' : ''}"
+                        title="{stem.loop ? 'Loop on' : 'Loop off'}"
+                        on:click|stopPropagation={() => saveLoop(stem.stemId, !stem.loop)}
+                     >⟳</button>
+                  {/if}
                   </div>
                {/each}
             {/if}

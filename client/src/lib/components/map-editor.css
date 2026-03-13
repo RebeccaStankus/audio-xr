@@ -206,6 +206,29 @@
      font-size: 0.9rem;
 }
 
+.solo-btn {
+     background: none;
+     border: 1px solid #444;
+     color: #888;
+     border-radius: 4px;
+     padding: 1px 5px;
+     font-size: 0.7rem;
+     cursor: pointer;
+     transition: all 0.15s;
+     flex-shrink: 0;
+}
+
+.solo-btn:hover {
+     border-color: #f9a825;
+     color: #f9a825;
+}
+
+.solo-btn.active {
+     border-color: #f9a825;
+     color: #1a1a2e;
+     background: #f9a825;
+}
+
 .mute-btn {
      background: none;
      border: none;
@@ -223,6 +246,29 @@
 
 .mute-btn.muted {
      opacity: 1;
+}
+
+.loop-btn {
+     background: none;
+     border: 1px solid #444;
+     color: #888;
+     border-radius: 4px;
+     padding: 1px 5px;
+     font-size: 0.95rem;
+     cursor: pointer;
+     transition: all 0.15s;
+     flex-shrink: 0;
+}
+
+.loop-btn:hover {
+     border-color: #667eea;
+     color: #667eea;
+}
+
+.loop-btn.active {
+     border-color: #8de1ec;
+     color: #8de1ec;
+     background: rgba(141, 225, 236, 0.15);
 }
 
 .delete-stem-btn {
