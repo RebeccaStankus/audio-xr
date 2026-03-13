@@ -422,7 +422,7 @@
          isDraggingOver = false;
 
          const files = Array.from(e.dataTransfer?.files || []);
-         const audioFiles = files.filter((f) => f.type.startsWith("audio/") || f.name.match(/\.(mp3|wav|flac|ogg|m4a)$/i));
+         const audioFiles = files.filter((f) => f.type.startsWith("audio/") || f.name.match(/\.(mp3|wav|flac|m4a)$/i));
 
          if (audioFiles.length === 0) {
             alert("Please drop audio files only");
@@ -452,7 +452,7 @@
 
    async function uploadStem(file: File, x: number, y: number) {
       const meters = pixelsToMeters(x, y);
-      const cleanName = file.name.replace(/\.(mp3|wav|flac|ogg|m4a)$/i, "");
+      const cleanName = file.name.replace(/\.(mp3|wav|flac|m4a)$/i, "");
 
       const formData = new FormData();
       formData.append("audio", file);
@@ -511,7 +511,7 @@
 
    function addStemSprite(name: string, x: number, y: number, stemId?: string, incrementCount: boolean = true): Container {
       const stemContainer = new Container();
-      const cleanName = name.replace(/\.(mp3|wav|flac|ogg|m4a)$/i, "");
+      const cleanName = name.replace(/\.(mp3|wav|flac|m4a)$/i, "");
 
       const glow = new Graphics();
       glow.circle(0, 0, 50 * mapScale);

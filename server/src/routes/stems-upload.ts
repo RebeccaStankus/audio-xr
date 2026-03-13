@@ -100,7 +100,7 @@ router.post('/:id/stems', requireAuth, upload.single('audio'), async (req, res) 
           // Create stem object with ALL required coordinates
           const newStem: Stem = {
                id: crypto.randomBytes(8).toString('hex'),
-               name: name || req.file.originalname.replace(/\.(mp3|wav|flac|ogg|m4a)$/i, ''),
+               name: name || req.file.originalname.replace(/\.(mp3|wav|flac|m4a)$/i, ''),
                fileId,
                gain: gainVal,
                // Cartesian (meters from center)

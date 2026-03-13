@@ -92,8 +92,10 @@
    <section class="tips">
       <h3>💡 Tips for Great Results</h3>
       <ul>
+         <li><strong>Wear headphones to listen</strong> - spatial audio is binaural and requires stereo headphones (earbuds, over-ear, IEMs all work)</li>
          <li>Use separate files for each instrument (vocals, drums, bass, guitars, etc.)</li>
-         <li>High-quality audio works best (WAV, FLAC, or 320kbps MP3)</li>
+         <li><strong>Upload mono stems</strong> - stereo files will play back in stereo rather than true spatial audio</li>
+         <li>Supported formats: WAV, FLAC, MP3, M4A — WAV or FLAC recommended for best quality</li>
          <li>Start with vocals front-center, then arrange instruments around</li>
          <li>Experiment with height - overhead elements add depth and space</li>
          <li>Try moving instruments during playback for real-time feedback</li>
