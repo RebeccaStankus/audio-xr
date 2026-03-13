@@ -98,6 +98,7 @@
    let isRestarting = false;
    let isBuffering = false;
    let isLooping = false;
+   let mutedStems = new Set<string>();
    let audioContext: AudioContext | null = null;
    let resonanceAudioScene: any = null; // ResonanceAudio scene
    let audioSources: Map<string, AudioBufferSourceNode> = new Map();
@@ -225,6 +226,22 @@
       }
    }
 
+   function toggleMute(stemId: string) {
+      if (mutedStems.has(stemId)) {
+         mutedStems.delete(stemId);
+         // Restore gain
+         const gainNode = audioGains.get(stemId);
+         const baseGain = audioBaseGains.get(stemId) ?? 1;
+         if (gainNode) gainNode.gain.value = baseGain;
+      } else {
+         mutedStems.add(stemId);
+         // Silence
+         const gainNode = audioGains.get(stemId);
+         if (gainNode) gainNode.gain.value = 0;
+      }
+      mutedStems = mutedStems; // trigger reactivity
+   }
+
    async function deleteStem(stemId: string) {
       if (!confirm("Delete this stem?")) return;
 
@@ -327,6 +344,7 @@
                   az: spher.az,
                   el: spher.el,
                   r: spher.r,
+                  loop: stem.loop ?? false,
                };
             });
 
@@ -494,6 +512,7 @@
             az: spher.az,
             el: spher.el,
             r: spher.r,
+            loop: false,
             container,
          };
 
@@ -1370,9 +1389,12 @@
             resonancePosition: { x: stemData.mx, y: stemData.mz, z: -stemData.my },
          });
 
-         gainNode.gain.value = Math.pow(10, (stem.gain || 0) / 20);
+         const baseGain = Math.pow(10, (stem.gain || 0) / 20);
+         gainNode.gain.value = mutedStems.has(stem.id) ? 0 : baseGain;
+         audioBaseGains.set(stem.id, baseGain);
 
          source.buffer = audioBuffer;
+         source.loop = stemData.loop ?? stem.loop ?? false;
 
          // Connect: source → analyser → gain → resonance source (spatial) → scene output → destination
          source.connect(analyser);
@@ -1465,6 +1487,7 @@
       resonanceAudioScene = null;
       isPlaying = false;
       isPaused = false;
+      mutedStems = new Set();
 
       if (animationFrameId) {
          cancelAnimationFrame(animationFrameId);
@@ -1675,6 +1698,12 @@
                      }}
                   >
                      <span class="stem-name">{stem.name}</span>
+                  <!-- svelte-ignore a11y-click-events-have-key-events -->
+                  <button
+                     class="mute-btn {mutedStems.has(stem.stemId) ? 'muted' : ''}"
+                     title="{mutedStems.has(stem.stemId) ? 'Unmute' : 'Mute'}"
+                     on:click|stopPropagation={() => toggleMute(stem.stemId)}
+                  >{mutedStems.has(stem.stemId) ? '🔇' : '🔊'}</button>
                   </div>
                {/each}
             {/if}

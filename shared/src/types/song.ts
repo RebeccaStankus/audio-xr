@@ -5,6 +5,7 @@ export interface Stem {
      name: string;
      fileId: string;
      gain: number;
+     loop?: boolean;
      // Cartesian coordinates
      mx: number;
      my: number;
@@ -35,6 +36,7 @@ export interface StemDTO {
      name: string;
      fileId: string;  // Serialized ObjectId
      gain: number;
+     loop?: boolean;
      az: number;
      el: number;
      r: number;

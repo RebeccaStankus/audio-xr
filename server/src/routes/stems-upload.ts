@@ -157,7 +157,7 @@ router.patch('/:songId/stems/:stemId', requireAuth, async (req, res) => {
           }
 
           const { stemId } = req.params;
-          const { mx, my, mz, az, el, r, gain } = req.body;
+          const { mx, my, mz, az, el, r, gain, loop } = req.body;
 
           console.log('📝 PATCH request received:', {
                songId: songId.toString(),
@@ -174,6 +174,7 @@ router.patch('/:songId/stems/:stemId', requireAuth, async (req, res) => {
           if (el !== undefined) updateFields['stems.$.el'] = parseFloat(el);
           if (r !== undefined) updateFields['stems.$.r'] = parseFloat(r);
           if (gain !== undefined) updateFields['stems.$.gain'] = parseFloat(gain);
+          if (loop !== undefined) updateFields['stems.$.loop'] = loop === true || loop === 'true';
           updateFields['updatedAt'] = new Date();
 
           console.log('📝 Update fields:', updateFields);
