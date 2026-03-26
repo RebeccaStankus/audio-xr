@@ -132,7 +132,7 @@
          <div class="feature-card">
             <div class="feature-icon">🔬</div>
             <h3>Built on Web Standards</h3>
-            <p>Uses PannerNode (Web Audio API) with HRTF spatialisation. No plugins, no apps—just open web tech.</p>
+            <p>Uses Google Resonance Audio with HRTF spatialisation. No plugins, no apps—just open web tech.</p>
          </div>
       </div>
    </section>
